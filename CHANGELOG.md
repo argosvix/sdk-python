@@ -4,6 +4,34 @@ All notable changes to `argosvix` (Python SDK) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [PEP 440](https://peps.python.org/pep-0440/) versioning.
 
+## 0.5.13 (2026-08-28)
+
+- fix: async クライアントのラッパー選択を修正。openai 3.x / anthropic 1.x 世代の async メソッドは functools.wraps 装飾の同期関数越しに公開されるため、素の `inspect.iscoroutinefunction()` が False を返し、AsyncOpenAI / AsyncAnthropic などに同期ラッパーが当たって記録が壊れていた(usage が読めず latency もほぼ 0 で記録)。`__wrapped__` 連鎖を剥がして再判定する `_is_async_callable()` に全 7 箇所の判定を置換。`@observe` デコレーターの async 判定も同じ規則に統一
+- anthropic Python SDK v1.0(httpx2 移行 / Text Completions 削除 / サンプリング引数削除)との互換を実物 1.1.0 で確認(パッチポイント + 全テスト)
+- meta: PyPI の Development Status classifier を 3 - Alpha から 4 - Beta に引き上げ
+
+## 0.5.12 (2026-08-23)
+
+- pricing: GPT-5.6 Sol の値下げを反映(入力 $5→$4 / 出力 $30→$20 / キャッシュ入力 $0.5→$0.4、長文コンテキストは 2x/1.5x 規則のまま $8/$30/$0.8)。公式モデルページ・料金ページの実読で照合。プロモ価格(少なくとも 2026-11-21 まで)である旨は公式に明記
+
+
+## [0.5.11] - 2026-08-05
+
+### Added
+- Alibaba Qwen support (8th provider). `wrap()` detects DashScope hosts and
+  records with provider "alibaba"; `qwen3.8-max` pricing ($2 / $6 / $0.25
+  implicit-cache read per 1M) matches the TypeScript SDK. The LiteLLM callback
+  maps the `dashscope` (and `qwen`) identifiers to "alibaba".
+
+## [0.5.10] - 2026-07-31
+
+### Changed
+- Pricing: OpenAI cut GPT-5.6 Luna by 80% and Terra by 20% on 2026-07-30; the
+  built-in pricing table now matches the official page. Luna: $0.20 in / $0.02
+  cached / $1.20 out per 1M (long context $0.40 / $0.04 / $1.80). Terra: $2.00 in /
+  $0.20 cached / $12.00 out per 1M (long context $4.00 / $0.40 / $18.00). Sol and
+  GPT-5.5 are unchanged. Verified against developers.openai.com/api/docs/pricing.
+
 ## [0.4.3a0] - 2026-06-27
 
 ### Added

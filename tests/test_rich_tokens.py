@@ -156,3 +156,182 @@ def test_streaming_role_only_delta_does_not_trigger_ttft() -> None:
     rec = get_recorder(client)
     assert rec is not None
     assert rec._buffer[0].ttft_ms is None  # role only = first token never arrived
+
+
+# --- Moonshot Kimi 形の usage(top-level cached_tokens)-----------------------
+# platform.kimi.ai/docs/api/chat の usage 形は { prompt_tokens, completion_tokens,
+# total_tokens, cached_tokens } で prompt_tokens_details を持たない。
+# Codex 2026-07-17 publish blocker: この形を読まないと cache hit 分が全額課金になる。
+
+
+class _KimiResp:
+    def __init__(self) -> None:
+        self.model = "kimi-k3"
+        self.usage = SimpleNamespace(
+            prompt_tokens=1_000_000,
+            completion_tokens=1_000_000,
+            total_tokens=2_000_000,
+            cached_tokens=500_000,
+        )
+
+
+class _KimiCompletions:
+    def create(self, **kwargs: Any) -> Any:
+        return _KimiResp()
+
+
+class KimiOpenAI:
+    def __init__(self) -> None:
+        self.chat = SimpleNamespace(completions=_KimiCompletions())
+
+
+def test_moonshot_kimi_top_level_cached_tokens() -> None:
+    client = KimiOpenAI()
+    wrap(client, ArgosvixConfig(**_CFG))
+    client.chat.completions.create(model="kimi-k3", messages=[{"role": "user", "content": "hi"}])
+    rec = get_recorder(client)
+    assert rec is not None
+    r = rec._buffer[0]
+    assert r.cached_read_tokens == 500_000
+    # 非キャッシュ 500k × $3/1M + キャッシュ 500k × $0.3/1M + 出力 1M × $15/1M
+    assert abs(r.cost_usd - 16.65) < 1e-6
+    assert abs((r.cache_savings_usd or 0) - 1.35) < 1e-6
+
+
+def test_base_url_detection_records_real_provider() -> None:
+    """base_url が Moonshot / xAI なら実プロバイダーで記録(2026-07-17 判別)。"""
+
+    def make(base_url: str, model: str) -> Any:
+        class Resp:
+            def __init__(self) -> None:
+                self.model = model
+                self.usage = SimpleNamespace(
+                    prompt_tokens=1_000_000, completion_tokens=1_000_000, total_tokens=2_000_000
+                )
+
+        class Completions:
+            def create(self, **kw: Any) -> Any:
+                return Resp()
+
+        class Client:
+            def __init__(self) -> None:
+                self.base_url = base_url
+                self.chat = SimpleNamespace(completions=Completions())
+
+        return Client()
+
+    kimi = make("https://api.moonshot.ai/v1", "kimi-k3")
+    wrap(kimi, ArgosvixConfig(**_CFG))
+    kimi.chat.completions.create(model="kimi-k3", messages=[])
+    r = get_recorder(kimi)._buffer[0]
+    assert r.provider == "moonshot"
+    assert abs(r.cost_usd - 18.0) < 1e-6
+
+    grok = make("https://api.x.ai/v1", "grok-4.5")
+    wrap(grok, ArgosvixConfig(**_CFG))
+    grok.chat.completions.create(model="grok-4.5", messages=[])
+    r = get_recorder(grok)._buffer[0]
+    assert r.provider == "xai"
+    # ⚠ プロンプト 100 万 = 長文脈の段階(20 万以上)。公式は「到達したら全トークンが
+    #    高い方」なので $4/M + $12/M(2026-07-26 に段階単価へ対応)。TS SDK と同じ値。
+    assert abs(r.cost_usd - 16.0) < 1e-6
+
+    # 未知ホストは従来どおり openai(fallback 単価で計算成立)
+    other = make("https://my-proxy.example.com/v1", "kimi-k3")
+    wrap(other, ArgosvixConfig(**_CFG))
+    other.chat.completions.create(model="kimi-k3", messages=[])
+    r = get_recorder(other)._buffer[0]
+    assert r.provider == "openai"
+    assert abs(r.cost_usd - 18.0) < 1e-6
+
+
+def test_dashscope_detection_and_aliyuncs_negative() -> None:
+    """DashScope ホストは alibaba、DashScope 以外の aliyuncs.com は openai のまま(2026-08-05)。
+
+    cached_tokens は DashScope の OpenAI 互換応答の実形
+    (usage.prompt_tokens_details.cached_tokens、qwencloud.com Context Cache docs)。
+    """
+
+    def make(base_url: str, model: str, cached: int = 0) -> Any:
+        class Resp:
+            def __init__(self) -> None:
+                self.model = model
+                self.usage = SimpleNamespace(
+                    prompt_tokens=1_000_000,
+                    completion_tokens=1_000_000,
+                    total_tokens=2_000_000,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=cached),
+                )
+
+        class Completions:
+            def create(self, **kw: Any) -> Any:
+                return Resp()
+
+        class Client:
+            def __init__(self) -> None:
+                self.base_url = base_url
+                self.chat = SimpleNamespace(completions=Completions())
+
+        return Client()
+
+    qwen = make("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen3.8-max")
+    wrap(qwen, ArgosvixConfig(**_CFG))
+    qwen.chat.completions.create(model="qwen3.8-max", messages=[])
+    r = get_recorder(qwen)._buffer[0]
+    assert r.provider == "alibaba"
+    assert abs(r.cost_usd - 8.0) < 1e-6  # $2 + $6
+
+    # implicit cache 50 万: 非キャッシュ 500k × $2/1M + キャッシュ 500k × $0.25/1M + 出力 $6
+    cached_client = make("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-max", cached=500_000)
+    wrap(cached_client, ArgosvixConfig(**_CFG))
+    cached_client.chat.completions.create(model="qwen3.8-max", messages=[])
+    r = get_recorder(cached_client)._buffer[0]
+    assert r.provider == "alibaba"
+    assert abs(r.cost_usd - (1.0 + 0.125 + 6.0)) < 1e-6
+
+    # positive: 公式 Base URL 一覧の region / workspace / trial 形も alibaba
+    for h in (
+        "https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1",
+        "https://ws-1234.ap-southeast-1.maas.aliyuncs.com/v1",
+        "https://trial.cn-beijing.maas.aliyuncs.com/v1",
+    ):
+        c = make(h, "qwen3.8-max")
+        wrap(c, ArgosvixConfig(**_CFG))
+        c.chat.completions.create(model="qwen3.8-max", messages=[])
+        assert get_recorder(c)._buffer[0].provider == "alibaba", h
+
+    # negative: DashScope でない aliyuncs.com は alibaba にしない(過度包摂の防止)
+    oss = make("https://oss-cn-hangzhou.aliyuncs.com/v1", "qwen3.8-max")
+    wrap(oss, ArgosvixConfig(**_CFG))
+    oss.chat.completions.create(model="qwen3.8-max", messages=[])
+    r = get_recorder(oss)._buffer[0]
+    assert r.provider == "openai"
+    assert abs(r.cost_usd - 8.0) < 1e-6
+
+
+def test_explicit_provider_override_still_wraps() -> None:
+    """config.provider="moonshot" の明示指定でも wrap が成立する(Codex blocker 1 防御)。"""
+
+    class Resp:
+        def __init__(self) -> None:
+            self.model = "kimi-k3"
+            self.usage = SimpleNamespace(
+                prompt_tokens=1_000_000, completion_tokens=1_000_000, total_tokens=2_000_000
+            )
+
+    class Completions:
+        def create(self, **kw: Any) -> Any:
+            return Resp()
+
+    class Client:
+        def __init__(self) -> None:
+            self.chat = SimpleNamespace(completions=Completions())
+
+    c = Client()
+    wrap(c, ArgosvixConfig(provider="moonshot", **_CFG))
+    c.chat.completions.create(model="kimi-k3", messages=[])
+    rec = get_recorder(c)
+    assert rec is not None, "wrap が成立していない(明示指定で recorder 未設定)"
+    r = rec._buffer[0]
+    assert r.provider == "moonshot"
+    assert abs(r.cost_usd - 18.0) < 1e-6

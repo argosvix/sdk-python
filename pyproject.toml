@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "argosvix"
-version = "0.4.17a0"
+version = "0.5.13"
 description = "Argosvix Python SDK = AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["llm", "observability", "openai", "anthropic", "gemini", "mistral", "ai-agent"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
@@ -36,6 +36,7 @@ openai = ["openai>=1.0"]
 anthropic = ["anthropic>=0.30"]
 gemini = ["google-genai>=0.3"]
 mistral = ["mistralai>=1.0"]
+litellm = ["litellm>=1.0"]
 all = ["argosvix[openai,anthropic,gemini,mistral]"]
 test = ["pytest>=8.0", "pytest-cov>=5.0"]
 dev = ["argosvix[all,test]", "ruff>=0.6"]

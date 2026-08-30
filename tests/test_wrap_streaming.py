@@ -86,11 +86,12 @@ def test_openai_sync_stream_records_after_consumption() -> None:
     assert record.prompt_tokens == 1000
     assert record.completion_tokens == 200
     assert record.cached_read_tokens == 800
-    # gpt-5.5 input $5/1M. Uncached 200 + cached 800*0.5 -> (200 + 400)/1M*5 + 200/1M*30
-    # = 600/1M*5 + 0.006 = 0.003 + 0.006 = 0.009
-    assert abs(record.cost_usd - 0.009) < 1e-6
-    # Savings = 800/1M*5*(1-0.5) = 0.002
-    assert abs((record.cache_savings_usd or 0) - 0.002) < 1e-6
+    # gpt-5.5 input $5/1M, cached input $0.50/1M (official, verified 2026-07-12).
+    # Uncached 200*$5/1M + cached 800*$0.5/1M + output 200*$30/1M
+    # = 0.001 + 0.0004 + 0.006 = 0.0074
+    assert abs(record.cost_usd - 0.0074) < 1e-6
+    # Savings = 800*($5-$0.5)/1M = 0.0036
+    assert abs((record.cache_savings_usd or 0) - 0.0036) < 1e-6
 
 
 def test_openai_stream_without_usage_records_zero() -> None:

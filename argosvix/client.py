@@ -18,6 +18,7 @@ import json
 import logging
 import threading
 import time
+from urllib.parse import urlparse
 from types import SimpleNamespace
 from typing import Any, Callable, TypeVar
 
@@ -106,6 +107,22 @@ def _warn_unwrapped_stream_helper_once(provider: str, helper: str) -> None:
     )
 
 
+def _is_async_callable(fn: Any) -> bool:
+    """iscoroutinefunction + functools.wraps 装飾を剥がした再判定。
+
+    openai 3.x / anthropic 1.x(実測では 0.125 以降)の async メソッドは wraps 装飾の
+    同期関数越しに公開されるため、素の iscoroutinefunction が False を返し、async
+    クライアントに同期ラッパーが当たって記録が壊れていた(2026-08-28 #89 で実測)。
+    __wrapped__ 連鎖を剥がして再判定する。
+    """
+    if inspect.iscoroutinefunction(fn):
+        return True
+    try:
+        return inspect.iscoroutinefunction(inspect.unwrap(fn))
+    except Exception:
+        return False
+
+
 def wrap(client: Any, config: ArgosvixConfig | None = None) -> Any:
     """Wrap an LLM provider SDK client to transparently record every call.
 
@@ -146,7 +163,10 @@ def wrap(client: Any, config: ArgosvixConfig | None = None) -> Any:
     # the marker (preserving idempotency: a subsequent wrap call can retry from
     # detection). An earlier design set marker=True even on the failure path, causing
     # a regression where re-wrapping was silently skipped by the no-op return.
-    if provider == "openai":
+    if provider in ("openai", "xai", "moonshot", "deepseek", "alibaba"):
+        # xai / moonshot / deepseek は OpenAI 互換 API 経由なので wrapper 実装は openai を共有し、
+        # 記録上の provider だけ実プロバイダーにする(明示指定 config.provider="xai" 等
+        # でも wrap が成立するように。Codex 2026-07-17 blocker 1)。
         # chat.completions.create and responses.create are wrapped independently;
         # wrapped=True if either succeeds (so a responses-only client is still observed).
         wrapped_chat = _wrap_openai(client, recorder, cfg)
@@ -213,6 +233,53 @@ def _detect_provider(client: Any, override: Provider | None) -> Provider | None:
     return None
 
 
+def _resolve_openai_compat_provider(client: Any) -> Provider:
+    """OpenAI 互換クライアントの実プロバイダーを宛先 URL(base_url)から判別する。
+
+    xAI / Moonshot は OpenAI 互換 API 経由で使われるため従来は "openai" として
+    記録していたが、2026-07-17 から実プロバイダーで記録する(founder 確定)。
+    base_url が読めない・未知ホストは従来どおり "openai"(Azure OpenAI 含む)。
+    ArgosvixConfig(provider=...) の明示指定は _detect_provider 側で常に優先。
+    """
+    base = getattr(client, "base_url", None)
+    host = ""
+    try:
+        host = urlparse(str(base)).hostname or "" if base else ""
+    except Exception:
+        return "openai"
+    host = host.lower()
+    if host == "api.x.ai" or host.endswith(".x.ai"):
+        return "xai"
+    if (
+        host in ("api.moonshot.ai", "api.moonshot.cn", "api.kimi.ai", "api.kimi.com")
+        or host.endswith(".moonshot.ai")
+        or host.endswith(".moonshot.cn")
+        or host.endswith(".kimi.ai")
+        or host.endswith(".kimi.com")
+    ):
+        return "moonshot"
+    # api.deepseek.com(api-docs.deepseek.com 掲載の公式 API ホスト。2026-07-21 追加)
+    if host == "api.deepseek.com" or host.endswith(".deepseek.com"):
+        return "deepseek"
+    # DashScope(Alibaba Model Studio)の OpenAI 互換ホスト(2026-08-05 追加)
+    # *.aliyuncs.com 全域は Alibaba Cloud 全サービスを含むため広すぎる。
+    # 公式 Base URL 一覧(alibabacloud.com/help/en/model-studio/base-url、
+    # 2026-08-05 実照合)に載る形だけを許可: dashscope[-intl|-us] /
+    # <region>.dashscope / {ws}.{region}.maas / trial.{region}.maas
+    if (
+        host == "dashscope.aliyuncs.com"
+        or host == "dashscope-intl.aliyuncs.com"
+        or host == "dashscope-us.aliyuncs.com"
+        or host.endswith(".dashscope.aliyuncs.com")
+        or (host.startswith("dashscope") and host.endswith(".aliyuncs.com"))
+        or host.endswith(".maas.aliyuncs.com")
+        or host == "api.qwencloud.com"
+        or host.endswith(".qwencloud.com")
+    ):
+        return "alibaba"
+    return "openai"
+
+
 # ----------------------------------------------------------------------
 # OpenAI wrap
 # ----------------------------------------------------------------------
@@ -225,8 +292,10 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
         return False
 
     original_create = completions.create
+    # OpenAI 互換の実プロバイダー(xai / moonshot / openai)。明示指定は detect 側で優先済み
+    compat = cfg.provider or _resolve_openai_compat_provider(client)
 
-    if inspect.iscoroutinefunction(original_create):
+    if _is_async_callable(original_create):
         # AsyncOpenAI: chat.completions.create is a coroutine. Record via an async
         # wrapper that joins the await chain.
         async def wrapped_create_async(*args: Any, **kwargs: Any) -> Any:
@@ -244,7 +313,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                 await _gate_check_for_stream_async(
                     recorder,
                     cfg,
-                    provider="openai",
+                    provider=compat,
                     model=fallback_model,
                     request_meta=request_meta,
                     payload=kwargs,
@@ -255,7 +324,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                     _record_error(
                         recorder,
                         cfg,
-                        provider="openai",
+                        provider=compat,
                         model=fallback_model,
                         latency_ms=_ms(started),
                         exc=exc,
@@ -264,7 +333,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                     )
                     raise
                 accumulate, finalize, on_error = _openai_stream_handlers(
-                    recorder, cfg, request_meta, kwargs, fallback_model, started=started
+                    recorder, cfg, request_meta, kwargs, fallback_model, started=started, provider=compat
                 )
                 return _AsyncRecordingStream(
                     stream,
@@ -282,7 +351,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                 _record_error(
                     recorder,
                     cfg,
-                    provider="openai",
+                    provider=compat,
                     model=str(kwargs.get("model", "unknown")),
                     latency_ms=latency_ms,
                     exc=exc,
@@ -295,6 +364,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                 recorder,
                 cfg,
                 response,
+                provider=compat,
                 latency_ms=latency_ms,
                 request_meta=request_meta,
                 payload=kwargs,
@@ -324,7 +394,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
             _gate_check_for_stream(
                 recorder,
                 cfg,
-                provider="openai",
+                provider=compat,
                 model=fallback_model,
                 request_meta=request_meta,
                 payload=kwargs,
@@ -335,7 +405,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                 _record_error(
                     recorder,
                     cfg,
-                    provider="openai",
+                    provider=compat,
                     model=fallback_model,
                     latency_ms=_ms(started),
                     exc=exc,
@@ -344,7 +414,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
                 )
                 raise
             accumulate, finalize, on_error = _openai_stream_handlers(
-                recorder, cfg, request_meta, kwargs, fallback_model, started=started
+                recorder, cfg, request_meta, kwargs, fallback_model, started=started, provider=compat
             )
             return _RecordingStream(
                 stream,
@@ -362,7 +432,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
             _record_error(
                 recorder,
                 cfg,
-                provider="openai",
+                provider=compat,
                 model=str(kwargs.get("model", "unknown")),
                 latency_ms=latency_ms,
                 exc=exc,
@@ -375,6 +445,7 @@ def _wrap_openai(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> bool:
             recorder,
             cfg,
             response,
+            provider=compat,
             latency_ms=latency_ms,
             request_meta=request_meta,
             payload=kwargs,
@@ -699,6 +770,7 @@ def _responses_stream_handlers(
     payload: Any,
     fallback_model: str,
     started: float | None = None,
+    provider: Provider = "openai",
 ) -> tuple[Any, Any, Any]:
     """Accumulation + record handlers for OpenAI Responses streaming.
 
@@ -792,11 +864,11 @@ def _responses_stream_handlers(
         )
         cached_read = _detail_int(details, "cached_tokens")
         cost, cache_savings = calculate_cost_with_cache(
-            "openai", state["model"], prompt_tokens, completion_tokens, cached_read, 0
+            provider, state["model"], prompt_tokens, completion_tokens, cached_read, 0
         )
         record = LlmCallRecord(
             id=generate_id(),
-            provider="openai",
+            provider=provider,
             model=state["model"],
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -804,7 +876,7 @@ def _responses_stream_handlers(
             cost_usd=cost,
             latency_ms=latency_ms,
             timestamp=now_iso(),
-            tags=_build_tags(cfg, "openai", payload),
+            tags=_build_tags(cfg, provider, payload),
             request_meta=request_meta,
             **_resolve_trace_fields(cfg),
             cached_read_tokens=cached_read or None,
@@ -820,7 +892,7 @@ def _responses_stream_handlers(
             _record_error(
                 recorder,
                 cfg,
-                provider="openai",
+                provider=provider,
                 model=str(state["model"] or "unknown"),
                 latency_ms=latency_ms,
                 exc=exc,
@@ -846,8 +918,14 @@ def _truncate_body_for_ingest(text: str) -> str:
     """Truncate the body before sending. The backend rejects over-limit records
     outright, so records with 64KB-256KB bodies used to disappear silently. Fit
     within the limit including the marker, and never split a surrogate pair at the
-    cut point (a lone surrogate breaks JSON encoding)."""
-    data = text.encode("utf-16-le")
+    cut point (a lone surrogate breaks JSON encoding).
+
+    Encoding uses surrogatepass: Python str may legally contain lone surrogates
+    (e.g. from lossy upstream decoding), and a strict encode would raise
+    UnicodeEncodeError here — turning a capture into a lost record. surrogatepass
+    keeps the count in UTF-16 code units (matching the backend's string.length
+    check) without ever throwing."""
+    data = text.encode("utf-16-le", "surrogatepass")
     if len(data) <= _INGEST_MAX_BODY_UNITS * 2:
         return text
     keep_bytes = (_INGEST_MAX_BODY_UNITS - len(_BODY_TRUNCATED_MARKER)) * 2
@@ -856,7 +934,7 @@ def _truncate_body_for_ingest(text: str) -> str:
     last_unit = int.from_bytes(cut[-2:], "little")
     if 0xD800 <= last_unit <= 0xDBFF:
         cut = cut[:-2]
-    return cut.decode("utf-16-le") + _BODY_TRUNCATED_MARKER
+    return cut.decode("utf-16-le", "surrogatepass") + _BODY_TRUNCATED_MARKER
 
 
 def _capture_bodies(
@@ -1083,6 +1161,7 @@ def _record_success_openai(
     payload: Any = None,
     ttft_ms: int | None = None,
     capture: dict[str, str] | None = None,
+    provider: Provider = "openai",
 ) -> None:
     """Extract tokens + model from OpenAI ChatCompletion response and record."""
     model = getattr(response, "model", None) or "unknown"
@@ -1093,12 +1172,12 @@ def _record_success_openai(
     # Prompt caching: OpenAI includes cached tokens within prompt_tokens (a subset).
     cached_read = _openai_cached_tokens(usage)
     cost, cache_savings = calculate_cost_with_cache(
-        "openai", model, prompt_tokens, completion_tokens, cached_read, 0
+        provider, model, prompt_tokens, completion_tokens, cached_read, 0
     )
 
     record = LlmCallRecord(
         id=generate_id(),
-        provider="openai",
+        provider=provider,
         model=model,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -1106,7 +1185,7 @@ def _record_success_openai(
         cost_usd=cost,
         latency_ms=latency_ms,
         timestamp=now_iso(),
-        tags=_build_tags(cfg, "openai", payload),
+        tags=_build_tags(cfg, provider, payload),
         request_meta=request_meta,
         **_resolve_trace_fields(cfg),
         cached_read_tokens=cached_read or None,
@@ -1128,6 +1207,7 @@ def _record_success_openai_responses(
     request_meta: RequestMeta,
     payload: Any = None,
     capture: dict[str, Any] | None = None,
+    provider: Provider = "openai",
 ) -> None:
     """Extract tokens + model from OpenAI Responses API response and record.
 
@@ -1144,12 +1224,12 @@ def _record_success_openai_responses(
     cached_read = _detail_int(getattr(usage, "input_tokens_details", None), "cached_tokens")
     reasoning = _detail_int(getattr(usage, "output_tokens_details", None), "reasoning_tokens")
     cost, cache_savings = calculate_cost_with_cache(
-        "openai", model, prompt_tokens, completion_tokens, cached_read, 0
+        provider, model, prompt_tokens, completion_tokens, cached_read, 0
     )
 
     record = LlmCallRecord(
         id=generate_id(),
-        provider="openai",
+        provider=provider,
         model=model,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -1157,7 +1237,7 @@ def _record_success_openai_responses(
         cost_usd=cost,
         latency_ms=latency_ms,
         timestamp=now_iso(),
-        tags=_build_tags(cfg, "openai", payload),
+        tags=_build_tags(cfg, provider, payload),
         request_meta=request_meta,
         **_resolve_trace_fields(cfg),
         cached_read_tokens=cached_read or None,
@@ -1196,6 +1276,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
     responses = getattr(client, "responses", None)
     if responses is None or not hasattr(responses, "create"):
         return False
+    compat = cfg.provider or _resolve_openai_compat_provider(client)
     original_create = responses.create
 
     def _build_responses_meta(kwargs: dict[str, Any]) -> RequestMeta:
@@ -1205,7 +1286,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
             max_tokens=kwargs.get("max_output_tokens"),
         )
 
-    if inspect.iscoroutinefunction(original_create):
+    if _is_async_callable(original_create):
 
         async def wrapped_responses_async(*args: Any, **kwargs: Any) -> Any:
             started = time.perf_counter()
@@ -1213,7 +1294,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
             model = str(kwargs.get("model", "unknown"))
             if kwargs.get("stream"):
                 await _gate_check_for_stream_async(
-                    recorder, cfg, provider="openai", model=model,
+                    recorder, cfg, provider=compat, model=model,
                     request_meta=request_meta, payload=kwargs,
                 )
                 stream = await original_create(*args, **kwargs)
@@ -1221,7 +1302,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
                     _warn_responses_stream_once()
                     return stream
                 accumulate, finalize, on_error = _responses_stream_handlers(
-                    recorder, cfg, request_meta, kwargs, model, started=started
+                    recorder, cfg, request_meta, kwargs, model, started=started, provider=compat
                 )
                 return _AsyncRecordingStream(
                     stream, accumulate=accumulate, finalize=finalize,
@@ -1233,13 +1314,14 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
             except Exception as exc:
                 latency_ms = int((time.perf_counter() - started) * 1000)
                 _record_error(
-                    recorder, cfg, provider="openai", model=model,
+                    recorder, cfg, provider=compat, model=model,
                     latency_ms=latency_ms, exc=exc, request_meta=request_meta, payload=kwargs,
                 )
                 raise
             latency_ms = int((time.perf_counter() - started) * 1000)
             _record_success_openai_responses(
-                recorder, cfg, response,
+                recorder,
+                cfg, response, provider=compat,
                 latency_ms=latency_ms, request_meta=request_meta, payload=kwargs,
                 capture=_capture_responses_content(cfg, kwargs, response),
             )
@@ -1254,7 +1336,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
         model = str(kwargs.get("model", "unknown"))
         if kwargs.get("stream"):
             _gate_check_for_stream(
-                recorder, cfg, provider="openai", model=model,
+                recorder, cfg, provider=compat, model=model,
                 request_meta=request_meta, payload=kwargs,
             )
             stream = original_create(*args, **kwargs)
@@ -1262,7 +1344,7 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
                 _warn_responses_stream_once()
                 return stream
             accumulate, finalize, on_error = _responses_stream_handlers(
-                recorder, cfg, request_meta, kwargs, model, started=started
+                recorder, cfg, request_meta, kwargs, model, started=started, provider=compat
             )
             return _RecordingStream(
                 stream, accumulate=accumulate, finalize=finalize,
@@ -1274,13 +1356,14 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
         except Exception as exc:
             latency_ms = int((time.perf_counter() - started) * 1000)
             _record_error(
-                recorder, cfg, provider="openai", model=model,
+                recorder, cfg, provider=compat, model=model,
                 latency_ms=latency_ms, exc=exc, request_meta=request_meta, payload=kwargs,
             )
             raise
         latency_ms = int((time.perf_counter() - started) * 1000)
         _record_success_openai_responses(
-            recorder, cfg, response,
+            recorder,
+            cfg, response, provider=compat,
             latency_ms=latency_ms, request_meta=request_meta, payload=kwargs,
             capture=_capture_responses_content(cfg, kwargs, response),
         )
@@ -1291,13 +1374,23 @@ def _wrap_openai_responses(client: Any, recorder: Recorder, cfg: ArgosvixConfig)
 
 
 def _openai_cached_tokens(usage: Any) -> int:
-    """OpenAI usage.prompt_tokens_details.cached_tokens (handles both object and dict)."""
+    """OpenAI usage.prompt_tokens_details.cached_tokens (handles both object and dict).
+
+    Moonshot Kimi (OpenAI-compatible) reports the same value at the top level of
+    usage as ``cached_tokens`` instead — read both (platform.kimi.ai/docs/api/chat,
+    verified 2026-07-17).
+    """
     details = getattr(usage, "prompt_tokens_details", None)
-    if details is None:
-        return 0
-    if isinstance(details, dict):
-        return int(details.get("cached_tokens", 0) or 0)
-    return int(getattr(details, "cached_tokens", 0) or 0)
+    if details is not None:
+        if isinstance(details, dict):
+            value = details.get("cached_tokens", 0) or 0
+        else:
+            value = getattr(details, "cached_tokens", 0) or 0
+        if value:
+            return int(value)
+    if isinstance(usage, dict):
+        return int(usage.get("cached_tokens", 0) or 0)
+    return int(getattr(usage, "cached_tokens", 0) or 0)
 
 
 def _detail_int(details: Any, key: str) -> int:
@@ -1739,12 +1832,13 @@ def _openai_stream_handlers(
     payload: Any,
     fallback_model: str,
     started: float | None = None,
+    provider: Provider = "openai",
 ) -> tuple[Any, Any, Any]:
     """Accumulation + record handlers for OpenAI / Mistral-compatible streams (usage taken from the final chunk)."""
     state: dict[str, Any] = {
         "model": fallback_model,
         "usage": None,
-        "provider": "openai",
+        "provider": provider,
         "ttft_ms": None,
     }
     # Snapshot the trace context at entry (when ambient is enabled) and re-pin it at finalize.
@@ -1785,6 +1879,7 @@ def _openai_stream_handlers(
                 recorder,
                 cfg,
                 shim,
+                provider=provider,
                 latency_ms=latency_ms,
                 request_meta=request_meta,
                 payload=payload,
@@ -1798,7 +1893,7 @@ def _openai_stream_handlers(
             _record_error(
                 recorder,
                 cfg,
-                provider="openai",
+                provider=provider,
                 model=str(state["model"] or "unknown"),
                 latency_ms=latency_ms,
                 exc=exc,
@@ -1991,7 +2086,7 @@ def _wrap_anthropic(client: Any, recorder: Recorder, cfg: ArgosvixConfig) -> boo
 
     original_create = messages.create
 
-    if inspect.iscoroutinefunction(original_create):
+    if _is_async_callable(original_create):
         async def wrapped_create_async(*args: Any, **kwargs: Any) -> Any:
             kwargs = _snapshot_user_fields(kwargs)
             started = time.perf_counter()
@@ -2274,7 +2369,7 @@ def _wrap_gemini_stream_method(
             stream, accumulate=accumulate, finalize=finalize, on_error=on_error, started=started
         )
 
-    if inspect.iscoroutinefunction(original):
+    if _is_async_callable(original):
         async def wrapped_stream_async(*args: Any, **kwargs: Any) -> Any:
             started = time.perf_counter()
             request_meta = _build_request_meta_gemini(args, kwargs)
@@ -2370,7 +2465,7 @@ def _wrap_gemini_method(
         if isinstance(m, str) and m:
             return m
         return model_hint
-    is_async = inspect.iscoroutinefunction(original)
+    is_async = _is_async_callable(original)
 
     if is_async:
         async def wrapped_generate_async(*args: Any, **kwargs: Any) -> Any:
@@ -2636,7 +2731,7 @@ def _wrap_mistral_stream_method(
 ) -> bool:
     """Wrap chat.stream (sync) / chat.stream_async (async) in the recording proxy."""
     original = getattr(chat, attr)
-    is_async = inspect.iscoroutinefunction(original)
+    is_async = _is_async_callable(original)
 
     if is_async:
 
@@ -2699,7 +2794,7 @@ def _wrap_mistral_method(
     chat: Any, attr: str, recorder: Recorder, cfg: ArgosvixConfig
 ) -> bool:
     original = getattr(chat, attr)
-    is_async = inspect.iscoroutinefunction(original)
+    is_async = _is_async_callable(original)
 
     if is_async:
         async def wrapped_async(*args: Any, **kwargs: Any) -> Any:

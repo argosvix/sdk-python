@@ -56,9 +56,9 @@ def test_mistral_wrap_records_call() -> None:
     assert record.prompt_tokens == 80
     assert record.completion_tokens == 40
     assert record.total_tokens == 120
-    # mistral-large-latest = 2.0 input + 6.0 output per 1M
-    # cost: 80/1M * 2 + 40/1M * 6 = 0.00016 + 0.00024 = 0.0004
-    assert abs(record.cost_usd - 0.0004) < 1e-6
+    # mistral-large-latest = 0.5 input + 1.5 output per 1M (2026-07-13 official)
+    # cost: 80/1M * 0.5 + 40/1M * 1.5 = 0.00004 + 0.00006 = 0.0001
+    assert abs(record.cost_usd - 0.0001) < 1e-6
     assert record.tags == {"team": "platform"}
     rec.close()
 

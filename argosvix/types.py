@@ -15,7 +15,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-Provider = Literal["openai", "anthropic", "gemini", "mistral"]
+# xai / moonshot = OpenAI 互換 API 経由の実プロバイダー(2026-07-17、base_url 判別)
+Provider = Literal[
+    "openai", "anthropic", "gemini", "mistral", "xai", "moonshot", "deepseek", "alibaba"
+]
 
 
 @dataclass

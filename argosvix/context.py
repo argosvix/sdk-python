@@ -288,7 +288,11 @@ def observe(
 
     def deco(func: _F) -> _F:
         span_name = name or getattr(func, "__name__", "anonymous")
-        if inspect.iscoroutinefunction(func):
+        # client.py の _is_async_callable と同じ理由(functools.wraps 装飾の同期 proxy
+        # 越しの async 関数は素の判定が False になり、span が await 前に閉じる)
+        from argosvix.client import _is_async_callable
+
+        if _is_async_callable(func):
 
             @functools.wraps(func)
             async def awrapper(*args: Any, **kwargs: Any) -> Any:

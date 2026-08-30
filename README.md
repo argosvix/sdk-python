@@ -1,6 +1,6 @@
 # Argosvix Python SDK
 
-AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral. **Sync + async + streaming wrap for all 4 providers.** Prompt-caching cost/savings is captured automatically.
+AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral / xAI Grok / Moonshot Kimi / DeepSeek / Alibaba Qwen. **Sync + async + streaming wrap.** Prompt-caching cost/savings is captured automatically.
 
 [![PyPI version](https://img.shields.io/pypi/v/argosvix)](https://pypi.org/project/argosvix/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -14,8 +14,9 @@ pip install "argosvix[openai]"
 pip install "argosvix[anthropic]"
 pip install "argosvix[gemini]"
 pip install "argosvix[mistral]"
-# all 4 at once
+# all 4 extras at once
 pip install "argosvix[all]"
+# Grok / Kimi / DeepSeek need no extra — they use the openai client
 ```
 
 ## Quickstart
@@ -72,7 +73,7 @@ client = wrap(
 )
 ```
 
-- **Coverage:** non-streaming calls on all four providers (OpenAI / Anthropic / Gemini / Mistral). Streaming calls keep recording metadata as usual, but bodies are not captured.
+- **Coverage:** non-streaming calls on every supported provider. Streaming calls keep recording metadata as usual, but bodies are not captured.
 - **PII redaction before send:** emails, credit-card numbers, phone numbers, etc. are replaced with `[REDACTED_*]` inside your process, before the record leaves it.
 - **Server-side consent gate:** unless the account is on a paid plan (Pro or higher) **and** plaintext storage has been explicitly enabled in the dashboard settings (consent dialog), the backend discards the bodies. Flipping the SDK flag alone stores nothing.
 
@@ -98,8 +99,16 @@ if rec is not None:
 | **Anthropic** | ✅ | ✅ | ✅ | `client.messages.create(stream=True)`. The `client.messages.stream()` context-manager helper is not yet recorded (a warning is logged when present). |
 | **Google Gemini** | ✅ | ✅ | ✅ | `generate_content` + `generate_content_stream` (sync `client.models` + async `client.aio.models`, google-genai). |
 | **Mistral** | ✅ | ✅ | ➖ | `client.chat.complete` + `complete_async`. The separate `client.chat.stream` helper is not yet recorded (a warning is logged when present). |
+| **xAI Grok** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.x.ai`), or pass `provider="xai"`. |
+| **Moonshot Kimi** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.moonshot.ai` / `.cn`, `api.kimi.ai`), or pass `provider="moonshot"`. |
+| **DeepSeek** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.deepseek.com`), or pass `provider="deepseek"`. |
 
-Streaming notes: argosvix wraps the returned stream transparently and records once on completion (or on the error / early-exit path). Usage tokens arrive at stream completion, so a stream you create but never consume is not recorded. OpenAI Responses API support is backlog. Need a provider or helper sooner? File an issue at https://github.com/argosvix/sdk-python/issues.
+Grok, Kimi, and DeepSeek reuse the OpenAI wrapper because they serve an
+OpenAI-compatible API — wrap the same `OpenAI` client you already have. The record
+carries the real provider, so cost is priced with that provider's rates. An
+unreadable or unknown `base_url` falls back to `openai` (this also covers Azure OpenAI).
+
+Streaming notes: argosvix wraps the returned stream transparently and records once on completion (or on the error / early-exit path). Usage tokens arrive at stream completion, so a stream you create but never consume is not recorded. OpenAI Responses API support is backlog. Need a provider or helper sooner? File an issue at https://github.com/argosvix/Argosvix/issues.
 
 ### Multi-provider example
 

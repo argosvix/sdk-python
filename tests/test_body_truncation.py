@@ -52,6 +52,17 @@ class TestTruncateBoundaries:
         body = "😀" * (LIMIT // 2)  # exactly 65536 units
         assert _truncate_body_for_ingest(body) is body
 
+    def test_lone_surrogate_does_not_raise(self) -> None:
+        # Python str may legally hold lone surrogates (e.g. from lossy upstream
+        # decoding). A strict utf-16 encode would raise UnicodeEncodeError and
+        # turn the capture into a lost record (publish-gate review finding).
+        short = "abc" + "\ud800" + "def"
+        assert _truncate_body_for_ingest(short) == short
+        long = ("x" * (LIMIT + 100)) + "\ud800"
+        out = _truncate_body_for_ingest(long)
+        assert _utf16_units(out) <= LIMIT
+        assert out.endswith(MARKER)
+
     def test_cut_point_does_not_split_surrogate_pair(self) -> None:
         # A setup where the cut point (LIMIT - 12 = 65524 units) falls mid-emoji-pair.
         cut_point = LIMIT - len(MARKER)  # 65524

@@ -377,3 +377,41 @@ def test_anthropic_async_metadata_snapshot_against_mutation() -> None:
     assert rec is not None
     assert rec._buffer[0].tags.get("userId") == "user_A"
     rec.close()
+
+
+def test_async_create_behind_functools_wraps_uses_async_path() -> None:
+    # openai 3.x / anthropic 1.x expose async methods through a functools.wraps
+    # decorated sync function, so plain inspect.iscoroutinefunction() returns
+    # False. Regression test for the unwrap-based detection (2026-08-28).
+    import functools
+
+    client = AsyncAnthropic()
+    original = client.messages.create
+
+    @functools.wraps(original)
+    def decorated(*args: Any, **kwargs: Any) -> Any:
+        return original(*args, **kwargs)
+
+    client.messages.create = decorated  # type: ignore[method-assign]
+    import inspect
+
+    assert not inspect.iscoroutinefunction(client.messages.create)
+    wrap(client, ArgosvixConfig(api_key="argosvix_live_test", flush_interval_ms=60_000))
+    # The async wrapper must have been chosen (awaitable result + recorded usage).
+    assert inspect.iscoroutinefunction(client.messages.create) or inspect.iscoroutinefunction(
+        inspect.unwrap(client.messages.create)
+    )
+
+    async def run() -> Any:
+        return await client.messages.create(model="claude-opus-4", max_tokens=8, messages=[])
+
+    result = asyncio.run(run())
+    assert result is not None
+    # ガベージ記録でないこと(コルーチンから usage を読んだ場合は 0/unknown になる)
+    rec = get_recorder(client)
+    assert rec is not None
+    record = rec._buffer[0]
+    assert record.model == "claude-opus-4"
+    assert record.prompt_tokens == 33
+    assert record.completion_tokens == 44
+    rec.close()
