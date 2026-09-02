@@ -527,6 +527,11 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
             "output_per_1m": 15.0,
             "cached_input_per_1m": 0.3,
         },
+        "kimi-k2.7-code": {
+            "input_per_1m": 0.95,
+            "output_per_1m": 4.0,
+            "cached_input_per_1m": 0.19,
+        },
         "qwen3.8-max": {
             "input_per_1m": 2.0,
             "output_per_1m": 6.0,
@@ -1066,6 +1071,11 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
             "output_per_1m": 15.0,
             "cached_input_per_1m": 0.3,
         },
+        "kimi-k2.7-code": {
+            "input_per_1m": 0.95,
+            "output_per_1m": 4.0,
+            "cached_input_per_1m": 0.19,
+        },
     },
     "deepseek": {
         "deepseek-v4-flash": {
@@ -1102,6 +1112,16 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
         },
     },
     "anthropic": {
+        "claude-fable-5-1": {
+            "input_per_1m": 10.0,
+            "output_per_1m": 50.0,
+            "cached_input_per_1m": 0.25,
+        },
+        "claude-mythos-5-1": {
+            "input_per_1m": 10.0,
+            "output_per_1m": 50.0,
+            "cached_input_per_1m": 0.25,
+        },
         "claude-fable-5": {
             "input_per_1m": 10.0,
             "output_per_1m": 50.0,

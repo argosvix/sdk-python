@@ -126,6 +126,30 @@ class TestCalculateCostWithCache:
         # luna は 2026-07-30 の値下げ後(cached $0.02/1M)
         assert luna_cost == pytest.approx(0.002)
 
+    def test_claude_fable_5_1_cached_read_is_2_5pct(self) -> None:
+        # Fable 5.1 / Mythos 5.1(2026-09-01)はキャッシュ読みだけ $0.25/1M = 入力の 0.025 倍。
+        # 提供元一律の 0.1 倍では表せないので per-model の値が勝つことを固定する。
+        # 100 万トークン全部キャッシュ読み → $0.25(Fable 5 なら $1.00)
+        cost, savings = calculate_cost_with_cache(
+            "anthropic", "claude-fable-5-1", 1_000_000, 0, 1_000_000, 0
+        )
+        assert cost == pytest.approx(0.25)
+        assert savings == pytest.approx(9.75)
+        old_cost, _ = calculate_cost_with_cache(
+            "anthropic", "claude-fable-5", 1_000_000, 0, 1_000_000, 0
+        )
+        assert old_cost == pytest.approx(1.0)
+        # 日付つき派生は短い claude-fable-5 ではなく 5-1 側に解決する
+        dated, _ = calculate_cost_with_cache(
+            "anthropic", "claude-fable-5-1-20260901", 1_000_000, 0, 1_000_000, 0
+        )
+        assert dated == pytest.approx(0.25)
+        # キャッシュ書き込みは提供元一律の 1.25 倍のまま
+        write_cost, _ = calculate_cost_with_cache(
+            "anthropic", "claude-mythos-5-1", 1_000_000, 0, 0, 1_000_000
+        )
+        assert write_cost == pytest.approx(12.5)
+
     def test_moonshot_kimi_k3_cached_price(self) -> None:
         # $3/1M input, $15/1M output, $0.3/1M cached input
         # (platform.kimi.ai/docs/pricing/chat-k3 で 2026-07-17 照合)
@@ -153,23 +177,16 @@ class TestCalculateCostWithCache:
         assert savings == 0.0
 
 
-def test_claude_sonnet_5_price_revision_reminder() -> None:
-    """Revision reminder (Codex 2026-07-12 major): Sonnet 5 intro pricing ($2/$10)
-    becomes the standard rate ($3/$15) on 2026-09-01. When this test starts failing
-    on/after that date, update PRICING and then fix the expectation here."""
-    import time
-
+def test_claude_sonnet_5_price_is_permanent() -> None:
+    """Sonnet 5 の $2/$10 は導入価格として告知されたが、2026-09-01 予定だった $3/$15 への
+    改定は公式に撤回され恒久の標準価格になった(pricing ページの注記、2026-09-02 照合)。
+    旧テストは日付で期待値を切り替える時限式で、TS 側は 2026-09-01 に固定値へ戻した
+    (f6521b1f)が Python 側が取り残され翌日に発火した。日付に依存しない固定期待値にする。"""
     from argosvix.pricing import PRICING
 
     entry = PRICING["anthropic"]["claude-sonnet-5"]
-    # 2026-09-01T00:00:00Z epoch seconds
-    revision_epoch = 1788220800
-    if time.time() >= revision_epoch:
-        assert entry["input_per_1m"] == 3.0
-        assert entry["output_per_1m"] == 15.0
-    else:
-        assert entry["input_per_1m"] == 2.0
-        assert entry["output_per_1m"] == 10.0
+    assert entry["input_per_1m"] == 2.0
+    assert entry["output_per_1m"] == 10.0
 
 
 def test_claude_opus_5_pricing_and_strict_prefix():
