@@ -1228,6 +1228,10 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
         },
     },
     "gemini": {
+        "gemini-3.8-flash": {
+            "input_per_1m": 0.75,
+            "output_per_1m": 3.75,
+        },
         "gemini-3.6-flash": {
             "input_per_1m": 1.5,
             "output_per_1m": 7.5,

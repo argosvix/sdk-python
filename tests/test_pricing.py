@@ -189,6 +189,42 @@ def test_claude_sonnet_5_price_is_permanent() -> None:
     assert entry["output_per_1m"] == 10.0
 
 
+def test_gemini_3_8_flash_intro_price_reminder() -> None:
+    """Gemini 3.8 Flash の $0.75/$3.75 は 2026-12-31 までの導入価格で、公式表記は
+    "$0.75 through December 31, 2026. $1.50 starting January 1, 2027."(出力 $3.75 → $7.50、
+    2026-09-03 照合)。2027-01-01 UTC を過ぎたら単価表(pricing.ts が正、本ファイルは生成物)
+    を $1.50/$7.50 に更新する。TS 側(pricing.test.ts)と同型の時限式で、片方だけ直して
+    もう片方が取り残される事故(Sonnet 5 の f6521b1f)を両側で知らせる。"""
+    import time
+
+    from argosvix.pricing import PRICING
+
+    entry = PRICING["gemini"]["gemini-3.8-flash"]
+    if time.time() >= 1798761600:  # 2027-01-01T00:00:00Z
+        assert entry["input_per_1m"] == 1.5
+        assert entry["output_per_1m"] == 7.5
+    else:
+        assert entry["input_per_1m"] == 0.75
+        assert entry["output_per_1m"] == 3.75
+
+
+def test_gemini_3_8_flash_pricing_and_strict_prefix() -> None:
+    """Gemini 3.8 Flash(2026-09-02 API 提供開始)の単価 + キャッシュ読み + 厳格 prefix。
+    キャッシュ読みは提供元一律の倍率 0.1(= $0.075)で、per-model の値は持たない。"""
+    assert calculate_cost("gemini", "gemini-3.8-flash", 1_000_000, 1_000_000) == 4.5
+    # 3.5 Flash($1.50/$9.00)の半額以下
+    assert calculate_cost("gemini", "gemini-3.5-flash", 1_000_000, 1_000_000) == 10.5
+    # 全部キャッシュ読み: 1M * 0.75 * 0.1 = 0.075、節約は 0.675
+    cost, savings = calculate_cost_with_cache(
+        "gemini", "gemini-3.8-flash", 1_000_000, 0, 1_000_000, 0
+    )
+    assert cost == pytest.approx(0.075)
+    assert savings == pytest.approx(0.675)
+    # 日付つき派生は解決、feature 派生(-cyber は公開単価なし)は fail-closed
+    assert calculate_cost("gemini", "gemini-3.8-flash-001", 1_000_000, 1_000_000) == 4.5
+    assert calculate_cost("gemini", "gemini-3.8-flash-cyber", 1_000_000, 1_000_000) == 0
+
+
 def test_claude_opus_5_pricing_and_strict_prefix():
     """Opus 5(2026-07-24)の単価 + 厳格 prefix。publish ゲートの SHIP_BLOCKER 回帰。
 
