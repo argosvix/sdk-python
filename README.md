@@ -1,6 +1,6 @@
 # Argosvix Python SDK
 
-AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral / xAI Grok / Moonshot Kimi / DeepSeek / Alibaba Qwen. **Sync + async + streaming wrap.** Prompt-caching cost/savings is captured automatically.
+AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral / xAI Grok / Moonshot Kimi / DeepSeek / Alibaba Qwen / Meta Muse Spark. **Sync + async + streaming wrap.** Prompt-caching cost/savings is captured automatically.
 
 [![PyPI version](https://img.shields.io/pypi/v/argosvix)](https://pypi.org/project/argosvix/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -14,9 +14,9 @@ pip install "argosvix[openai]"
 pip install "argosvix[anthropic]"
 pip install "argosvix[gemini]"
 pip install "argosvix[mistral]"
-# all 4 extras at once
+# all four native-client extras at once
 pip install "argosvix[all]"
-# Grok / Kimi / DeepSeek need no extra — they use the openai client
+# Grok / Kimi / DeepSeek / Qwen / Muse Spark need no extra — they use the openai client
 ```
 
 ## Quickstart
@@ -102,8 +102,10 @@ if rec is not None:
 | **xAI Grok** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.x.ai`), or pass `provider="xai"`. |
 | **Moonshot Kimi** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.moonshot.ai` / `.cn`, `api.kimi.ai`), or pass `provider="moonshot"`. |
 | **DeepSeek** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.deepseek.com`), or pass `provider="deepseek"`. |
+| **Alibaba Qwen** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (DashScope hosts), or pass `provider="alibaba"`. |
+| **Meta Muse Spark** | ✅ | ✅ | ✅ | Through the OpenAI-compatible endpoint. Detected from `base_url` (`api.meta.ai`), or pass `provider="meta"`. |
 
-Grok, Kimi, and DeepSeek reuse the OpenAI wrapper because they serve an
+Grok, Kimi, DeepSeek, Qwen, and Muse Spark reuse the OpenAI wrapper because they serve an
 OpenAI-compatible API — wrap the same `OpenAI` client you already have. The record
 carries the real provider, so cost is priced with that provider's rates. An
 unreadable or unknown `base_url` falls back to `openai` (this also covers Azure OpenAI).

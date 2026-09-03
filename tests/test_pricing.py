@@ -79,7 +79,7 @@ class TestCalculateCost:
 
 class TestPricingTable:
     def test_all_providers_present(self) -> None:
-        assert set(PRICING.keys()) == {"openai", "anthropic", "gemini", "mistral", "xai", "moonshot", "deepseek", "alibaba"}
+        assert set(PRICING.keys()) == {"openai", "anthropic", "gemini", "mistral", "xai", "moonshot", "deepseek", "alibaba", "meta"}
 
     def test_no_negative_prices(self) -> None:
         for provider, models in PRICING.items():

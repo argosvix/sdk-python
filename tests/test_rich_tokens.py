@@ -309,6 +309,73 @@ def test_dashscope_detection_and_aliyuncs_negative() -> None:
     assert abs(r.cost_usd - 8.0) < 1e-6
 
 
+def test_meta_detection_and_meta_ai_negative() -> None:
+    """api.meta.ai は meta、それ以外の meta.ai / meta.com は openai のまま(2026-09-03)。
+
+    単価は dev.meta.ai/docs/pricing-rate-limits(標準 $1.25 / $4.25、キャッシュ $0.15、
+    contributor $0.10 / $0.20、キャッシュ $0.002)。TS 側 wrapRichTokens.test.ts と同型。
+    """
+
+    def make(base_url: str, model: str, cached: int = 0) -> Any:
+        class Resp:
+            def __init__(self) -> None:
+                self.model = model
+                self.usage = SimpleNamespace(
+                    prompt_tokens=1_000_000,
+                    completion_tokens=1_000_000,
+                    total_tokens=2_000_000,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=cached),
+                )
+
+        class Completions:
+            def create(self, **kw: Any) -> Any:
+                return Resp()
+
+        class Client:
+            def __init__(self) -> None:
+                self.base_url = base_url
+                self.chat = SimpleNamespace(completions=Completions())
+
+        return Client()
+
+    std = make("https://api.meta.ai/v1", "muse-spark-1.3")
+    wrap(std, ArgosvixConfig(**_CFG))
+    std.chat.completions.create(model="muse-spark-1.3", messages=[])
+    r = get_recorder(std)._buffer[0]
+    assert r.provider == "meta"
+    assert abs(r.cost_usd - 5.5) < 1e-6  # $1.25 + $4.25
+
+    # キャッシュ読み 50 万: 非キャッシュ 500k × $1.25/1M + キャッシュ 500k × $0.15/1M + 出力 $4.25
+    cached_std = make("https://api.meta.ai/v1", "muse-spark-1.3", cached=500_000)
+    wrap(cached_std, ArgosvixConfig(**_CFG))
+    cached_std.chat.completions.create(model="muse-spark-1.3", messages=[])
+    r = get_recorder(cached_std)._buffer[0]
+    assert abs(r.cost_usd - (0.625 + 0.075 + 4.25)) < 1e-6
+
+    # contributor 版は別 ID・別単価。"-contributor" は前方一致(キー + "-" + 数字)に当たらず明示キーで解決
+    contrib = make("https://api.meta.ai/v1", "muse-spark-1.3-contributor", cached=500_000)
+    wrap(contrib, ArgosvixConfig(**_CFG))
+    contrib.chat.completions.create(model="muse-spark-1.3-contributor", messages=[])
+    r = get_recorder(contrib)._buffer[0]
+    assert r.provider == "meta"
+    assert abs(r.cost_usd - (0.05 + 0.001 + 0.2)) < 1e-6
+
+    # 日付つき派生名は前方一致で 1.3 の単価に落ちる
+    dated = make("https://api.meta.ai/v1", "muse-spark-1.3-2026-08-15")
+    wrap(dated, ArgosvixConfig(**_CFG))
+    dated.chat.completions.create(model="muse-spark-1.3-2026-08-15", messages=[])
+    assert abs(get_recorder(dated)._buffer[0].cost_usd - 5.5) < 1e-6
+
+    # negative: meta.ai は消費者向け Meta AI と同じドメイン。公式 Base URL に載らないホストは meta にしない
+    for h in ("https://www.meta.ai/v1", "https://graph.facebook.com/v1", "https://api.meta.com/v1"):
+        c = make(h, "muse-spark-1.3")
+        wrap(c, ArgosvixConfig(**_CFG))
+        c.chat.completions.create(model="muse-spark-1.3", messages=[])
+        r = get_recorder(c)._buffer[0]
+        assert r.provider == "openai", h
+        assert abs(r.cost_usd - 5.5) < 1e-6, h  # openai fallback ブロックにも muse-spark がある
+
+
 def test_explicit_provider_override_still_wraps() -> None:
     """config.provider="moonshot" の明示指定でも wrap が成立する(Codex blocker 1 防御)。"""
 

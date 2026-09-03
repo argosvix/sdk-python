@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "argosvix"
-version = "0.5.13"
+version = "0.5.14"
 description = "Argosvix Python SDK = AI agent observability (cost / latency / tokens / errors) for OpenAI / Anthropic / Gemini / Mistral"
 readme = "README.md"
 license = { file = "LICENSE" }

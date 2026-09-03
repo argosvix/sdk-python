@@ -1,6 +1,8 @@
-"""Argosvix Python SDK: AI agent observability for OpenAI / Anthropic / Gemini / Mistral.
+"""Argosvix Python SDK: AI agent observability for OpenAI / Anthropic / Gemini / Mistral,
+plus the OpenAI-compatible providers (xAI Grok / Kimi / DeepSeek / Qwen / Meta Muse Spark).
 
-Sync and async wrapping is supported for all 4 providers (OpenAI / Anthropic / Gemini / Mistral).
+Sync and async wrapping is supported for every provider (the OpenAI-compatible ones go
+through the same OpenAI client wrapper and are told apart by base_url).
 For the OpenAI Responses API, non-streaming calls are recorded (streaming calls go through the
 gate only; recording streamed Responses API calls is not yet supported).
 

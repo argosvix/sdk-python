@@ -64,6 +64,9 @@ _PROVIDER_MAP: dict[str, Provider] = {
     # (docs.litellm.ai/docs/providers/dashscope で確認)。"qwen" 名義も受ける
     "dashscope": "alibaba",
     "qwen": "alibaba",
+    # 2026-09-03: Meta Model API(Muse Spark)。LiteLLM の識別子は "meta"
+    # (docs.litellm.ai/docs/providers/meta で確認。"meta/muse-spark-1.3" の形で届く)
+    "meta": "meta",
     "anthropic": "anthropic",
     "gemini": "gemini",
     "vertex_ai": "gemini",
@@ -83,7 +86,7 @@ def _warn_unmapped_provider_once(provider: str) -> None:
     print(
         f"[argosvix] litellm provider '{provider}' is not supported by the "
         "Argosvix ingest API (openai / anthropic / gemini / mistral / xai / "
-        "moonshot / deepseek); calls to "
+        "moonshot / deepseek / alibaba / meta); calls to "
         "it are not recorded.",
         file=sys.stderr,
     )

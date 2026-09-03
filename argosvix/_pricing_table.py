@@ -542,6 +542,31 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
             "output_per_1m": 0.47,
             "cached_input_per_1m": 0.016,
         },
+        "muse-spark-1.3": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.2": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.1": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.3-contributor": {
+            "input_per_1m": 0.1,
+            "output_per_1m": 0.2,
+            "cached_input_per_1m": 0.002,
+        },
+        "muse-spark-1.2-contributor": {
+            "input_per_1m": 0.1,
+            "output_per_1m": 0.2,
+            "cached_input_per_1m": 0.002,
+        },
         "glm-5.3-flash": {
             "input_per_1m": 0.15,
             "output_per_1m": 0.5,
@@ -1109,6 +1134,33 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
             "input_per_1m": 0.16,
             "output_per_1m": 0.47,
             "cached_input_per_1m": 0.016,
+        },
+    },
+    "meta": {
+        "muse-spark-1.3": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.2": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.1": {
+            "input_per_1m": 1.25,
+            "output_per_1m": 4.25,
+            "cached_input_per_1m": 0.15,
+        },
+        "muse-spark-1.3-contributor": {
+            "input_per_1m": 0.1,
+            "output_per_1m": 0.2,
+            "cached_input_per_1m": 0.002,
+        },
+        "muse-spark-1.2-contributor": {
+            "input_per_1m": 0.1,
+            "output_per_1m": 0.2,
+            "cached_input_per_1m": 0.002,
         },
     },
     "anthropic": {

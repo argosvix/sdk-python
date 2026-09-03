@@ -1,9 +1,12 @@
 """wrap(): transparent monkeypatching of LLM provider clients.
 
-Supported providers: OpenAI, Anthropic, Gemini, and Mistral.
+Supported providers: OpenAI, Anthropic, Gemini, and Mistral as native clients, plus the
+OpenAI-compatible endpoints of xAI (Grok), Moonshot (Kimi), DeepSeek, Alibaba (Qwen) and
+Meta (Muse Spark) through the OpenAI client.
 
 Design principles:
-- Provider detection compares the constructor class name in lowercase.
+- Provider detection compares the constructor class name in lowercase; an OpenAI client is
+  further told apart by its base_url host (or an explicit provider= override).
 - Wrapping an already-wrapped client is a no-op (idempotent).
 - The original method is saved and replaced with a new one (monkeypatch pattern).
 - On the error path, the call is recorded in try/except while the exception is
@@ -163,7 +166,7 @@ def wrap(client: Any, config: ArgosvixConfig | None = None) -> Any:
     # the marker (preserving idempotency: a subsequent wrap call can retry from
     # detection). An earlier design set marker=True even on the failure path, causing
     # a regression where re-wrapping was silently skipped by the no-op return.
-    if provider in ("openai", "xai", "moonshot", "deepseek", "alibaba"):
+    if provider in ("openai", "xai", "moonshot", "deepseek", "alibaba", "meta"):
         # xai / moonshot / deepseek は OpenAI 互換 API 経由なので wrapper 実装は openai を共有し、
         # 記録上の provider だけ実プロバイダーにする(明示指定 config.provider="xai" 等
         # でも wrap が成立するように。Codex 2026-07-17 blocker 1)。
@@ -277,6 +280,11 @@ def _resolve_openai_compat_provider(client: Any) -> Provider:
         or host.endswith(".qwencloud.com")
     ):
         return "alibaba"
+    # Meta Model API(dev.meta.ai/docs 掲載の公式 Base URL = https://api.meta.ai/v1、
+    # 2026-09-03 追加)。meta.ai は消費者向け Meta AI と同じドメインなので
+    # *.meta.ai 全域は取らず、公式に載る api.meta.ai だけを許可する
+    if host == "api.meta.ai":
+        return "meta"
     return "openai"
 
 

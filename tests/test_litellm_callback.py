@@ -128,6 +128,18 @@ def test_provider_prefix_model_maps_dashscope_to_alibaba() -> None:
     assert rec.cost_usd > 0
 
 
+def test_provider_prefix_model_maps_meta_to_meta() -> None:
+    # 2026-09-03: Meta Model API 対応。識別子 "meta" は docs.litellm.ai/docs/providers/meta
+    # で確認(名前からの推測ではない)。"meta/muse-spark-1.3" の形で届く。
+    logger = make_logger()
+    kwargs = success_kwargs(model="meta/muse-spark-1.3", litellm_params={})
+    logger.log_success_event(kwargs, response_dict(model="muse-spark-1.3"), START, END)
+    rec = logger._recorder._buffer[0]
+    assert rec.provider == "meta"
+    assert rec.model == "muse-spark-1.3"
+    assert rec.cost_usd > 0
+
+
 def test_unmapped_provider_skips_and_warns_once(capsys: Any) -> None:
     _warned_providers.clear()
     logger = make_logger()

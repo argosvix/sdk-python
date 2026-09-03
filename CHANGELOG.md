@@ -4,6 +4,15 @@ All notable changes to `argosvix` (Python SDK) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to [PEP 440](https://peps.python.org/pep-0440/) versioning.
 
+## 0.5.14 (2026-09-03)
+
+### Added
+- Meta Muse Spark support (9th provider). `wrap()` detects the Meta Model API
+  host (`api.meta.ai`, OpenAI-compatible) and records with provider "meta";
+  `muse-spark-1.3` / `1.2` / `1.1` pricing ($1.25 / $4.25 / $0.15 cached input
+  per 1M) and the `-contributor` variants ($0.10 / $0.20 / $0.002) match the
+  TypeScript SDK. The LiteLLM callback maps the `meta` identifier to "meta".
+
 ## 0.5.13 (2026-08-28)
 
 - fix: async クライアントのラッパー選択を修正。openai 3.x / anthropic 1.x 世代の async メソッドは functools.wraps 装飾の同期関数越しに公開されるため、素の `inspect.iscoroutinefunction()` が False を返し、AsyncOpenAI / AsyncAnthropic などに同期ラッパーが当たって記録が壊れていた(usage が読めず latency もほぼ 0 で記録)。`__wrapped__` 連鎖を剥がして再判定する `_is_async_callable()` に全 7 箇所の判定を置換。`@observe` デコレーターの async 判定も同じ規則に統一

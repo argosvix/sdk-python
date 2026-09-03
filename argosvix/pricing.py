@@ -76,6 +76,8 @@ CACHE_MULTIPLIERS: dict[Provider, dict[str, float]] = {
     # deepseek も per-model の cached_input_per_1m(公式のキャッシュヒット単価)を持つ
     "deepseek": {"read": 1.0, "write": 1.0},
     "alibaba": {"read": 1.0, "write": 1.0},
+    # meta(Muse Spark)も per-model(標準 0.12 / contributor 0.02 で比率が違う)
+    "meta": {"read": 1.0, "write": 1.0},
 }
 
 
