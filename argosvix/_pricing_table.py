@@ -71,6 +71,17 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
                 "cached_input_per_1m": 1.0,
             },
         },
+        "grok-4.7": {
+            "input_per_1m": 2.0,
+            "output_per_1m": 6.0,
+            "cached_input_per_1m": 0.5,
+            "long_context": {
+                "threshold_prompt_tokens": 200000,
+                "input_per_1m": 4.0,
+                "output_per_1m": 12.0,
+                "cached_input_per_1m": 1.0,
+            },
+        },
         "grok-4.6": {
             "input_per_1m": 2.0,
             "output_per_1m": 6.0,
@@ -638,6 +649,17 @@ GENERATED_PRICING: dict[str, dict[str, Any]] = {
         },
     },
     "xai": {
+        "grok-4.7": {
+            "input_per_1m": 2.0,
+            "output_per_1m": 6.0,
+            "cached_input_per_1m": 0.5,
+            "long_context": {
+                "threshold_prompt_tokens": 200000,
+                "input_per_1m": 4.0,
+                "output_per_1m": 12.0,
+                "cached_input_per_1m": 1.0,
+            },
+        },
         "grok-4.6": {
             "input_per_1m": 2.0,
             "output_per_1m": 6.0,
